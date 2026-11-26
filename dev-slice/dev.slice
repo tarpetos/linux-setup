@@ -1,0 +1,5 @@
+[Unit]
+Description=Development work that yields the CPU to the desktop
+
+[Slice]
+CPUWeight=idle

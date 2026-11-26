@@ -15,6 +15,7 @@ This is an automated, idempotent monolith setup script for initializing a fresh 
 - **UV & Python**: Installs or updates `uv`, the fast Python package installer and resolver. Also uses `uv` to automatically download and build complete, isolated distributions of **Python 3.13** and **Python 3.14** with all system dependencies natively installed.
 - **Zed (optional)**: with `--zed`, sets up the [Zed](https://zed.dev) editor to look and behave like PyCharm. See [Zed setup](#zed-setup).
 - **Hardware fixes (optional)**: with `--mouse-scroll-fix` and `--sleep-fix`, installs services for a jumpy mouse wheel and for a PC that wakes up right after going to sleep. See [Hardware fixes](#hardware-fixes).
+- **Dev slice (optional)**: with `--dev-slice`, runs Claude Code sessions with idle CPU priority, so heavy builds do not stutter the desktop. See [Dev slice](#dev-slice).
 - **Summary Dashboard**: Displays a beautiful delta summary at the end of the script detailing what was installed, updated, failed, or already up-to-date.
 
 ---
@@ -38,6 +39,7 @@ chmod +x run.sh
 | `--zed` | Also set up Zed |
 | `--mouse-scroll-fix` | Also install the mouse scroll wheel fix |
 | `--sleep-fix` | Also install the sleep fix |
+| `--dev-slice` | Also run Claude Code sessions with idle CPU priority |
 | `--skip-base` | Skip the base setup, run only the options above |
 | `--zed-only` | Same as `--zed --skip-base` |
 | `-h`, `--help` | Show usage |
@@ -119,3 +121,38 @@ sudo rm /etc/systemd/system/disable-acpi-wake.service /usr/local/bin/disable-wak
 sudo systemctl daemon-reload
 ```
 The disabled wakeups come back after the next reboot.
+
+---
+
+## Dev slice
+Files: [`dev-slice/`](dev-slice)
+
+Keeps the desktop smooth while builds and tests use every core. Claude Code sessions, and everything they start, run in a systemd user slice with `CPUWeight=idle`: the work gets all free CPU, and the desktop (GNOME, the browser, a video) takes a core back the moment it needs one. On an idle machine builds run at full speed.
+
+What `--dev-slice` does (no `sudo` needed):
+
+- installs `dev.slice` to `~/.config/systemd/user/`
+- installs `dev-slice.zsh` to `~/.config/zsh/` and sources it from `~/.zshrc`. It defines:
+  - `claude`: starts Claude Code inside the slice
+  - `idle <command>`: runs any command inside the slice, for example `idle cargo build --release`
+
+Only sessions started in a new terminal are affected. Check where a process runs with:
+```bash
+cat /proc/self/cgroup
+```
+The path contains `dev.slice` when it is inside.
+
+Measured on a 16-thread desktop (GNOME on Wayland) during a release build of a Rust project: a 60 Hz probe doing 4 ms of work per frame ran more than 4 ms late 30 times out of 840 outside the slice and never inside it, and the build took the same time within noise.
+
+Limits:
+
+- It covers the CPU only. GPU load and disk IO are not limited.
+- Work in the slice slows down a lot while something else keeps every core busy at normal priority.
+- A benchmark started from a session is idle-class too. Run it at normal priority with `systemd-run --user --scope -p CPUWeight=100 -- <command>`, or with `command claude` for a whole session.
+
+Uninstall:
+```bash
+rm ~/.config/systemd/user/dev.slice ~/.config/zsh/dev-slice.zsh
+systemctl --user daemon-reload
+```
+Then remove the `source "$HOME/.config/zsh/dev-slice.zsh"` line from `~/.zshrc`.

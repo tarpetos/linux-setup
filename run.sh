@@ -10,6 +10,7 @@ SETUP_BASE=1
 SETUP_ZED=0
 SETUP_MOUSE_FIX=0
 SETUP_SLEEP_FIX=0
+SETUP_DEV_SLICE=0
 
 SUMMARY_INSTALLED=()
 SUMMARY_FAILED=()
@@ -40,6 +41,7 @@ Options:
   --zed               Also set up Zed with the PyCharm-like config from zed/
   --mouse-scroll-fix  Also install a service that drops jumpy mouse wheel scrolls
   --sleep-fix         Also install a service that stops the PC waking up right after sleep
+  --dev-slice         Also run Claude Code sessions with idle CPU priority, so builds do not stutter the desktop
   --skip-base         Skip the base setup, run only the options above
   --zed-only          Same as --zed --skip-base
   -h, --help          Show this help
@@ -52,6 +54,7 @@ parse_args() {
             --zed) SETUP_ZED=1 ;;
             --mouse-scroll-fix) SETUP_MOUSE_FIX=1 ;;
             --sleep-fix) SETUP_SLEEP_FIX=1 ;;
+            --dev-slice) SETUP_DEV_SLICE=1 ;;
             --skip-base) SETUP_BASE=0 ;;
             --zed-only) SETUP_ZED=1; SETUP_BASE=0 ;;
             -h|--help) usage; exit 0 ;;
@@ -444,6 +447,44 @@ install_sleep_fix() {
     install_service_fix "sleep fix" sleep-fix disable-wake.sh disable-acpi-wake.service
 }
 
+install_dev_slice() {
+    log_info "Setting up the dev slice..."
+    if ! systemctl --user show-environment >/dev/null 2>&1; then
+        log_error "Skipping the dev slice: no systemd user session here."
+        SUMMARY_FAILED+=("Dev slice")
+        return
+    fi
+
+    local src changed=0
+    local unit="$HOME/.config/systemd/user/dev.slice"
+    local hook="$HOME/.config/zsh/dev-slice.zsh"
+    local line='source "$HOME/.config/zsh/dev-slice.zsh"'
+    src="$(repo_files dev-slice dev.slice dev-slice.zsh)"
+
+    mkdir -p "$(dirname "$unit")" "$(dirname "$hook")"
+    if ! cmp -s "$src/dev.slice" "$unit"; then
+        cp "$src/dev.slice" "$unit"
+        systemctl --user daemon-reload
+        changed=1
+    fi
+    if ! cmp -s "$src/dev-slice.zsh" "$hook"; then
+        cp "$src/dev-slice.zsh" "$hook"
+        changed=1
+    fi
+    if ! grep -qF "$line" "$HOME/.zshrc" 2>/dev/null; then
+        printf '\n%s\n' "$line" >> "$HOME/.zshrc"
+        changed=1
+    fi
+
+    if [ "$changed" -eq 1 ]; then
+        log_success "The dev slice is installed. New terminals start Claude Code in it."
+        SUMMARY_UPDATED+=("Dev slice")
+        NEEDS_RESTART=1
+    else
+        SUMMARY_UP_TO_DATE+=("Dev slice")
+    fi
+}
+
 print_summary() {
     echo ""
     echo -e "\e[1m==================================================\e[0m"
@@ -504,6 +545,10 @@ main() {
 
     if [ "$SETUP_SLEEP_FIX" -eq 1 ]; then
         install_sleep_fix
+    fi
+
+    if [ "$SETUP_DEV_SLICE" -eq 1 ]; then
+        install_dev_slice
     fi
 
     print_summary
